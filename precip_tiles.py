@@ -10,7 +10,8 @@ usage: precip_tiles.py <out dir> [--only eu|world]
 Tiles in sea_motion.py's 'SM' format, two fields (the world's three):
   the hour's precipitation as round(sqrt(mm/h) × 40) (0.1 mm/h -> 13, 1 -> 40, 10 -> 126, up to about 40 mm/h);
   the air's temperature at 2 m as round((°C + 60) × 2);
-  the world's only: sea-level pressure as round((hPa - 940) × 2) (940 to 1067 hPa).
+  the world's only: sea-level pressure as round((hPa - 940) × 2) (940 to 1067 hPa);
+  the world's only: the risk of thunder, 0-100 (q_thunder: the most-unstable CAPE and the convective precipitation).
 A step holds what fell in the hours up to it (an hour for ICON-EU, three for IFS), as an hourly rate.
 
 Sources: Deutscher Wetterdienst (DWD) open data; ECMWF open data, CC BY 4.0.
@@ -72,6 +73,14 @@ def q_pres(hpa):
     return np.where(np.isfinite(hpa), np.clip(np.round((hpa - 940) * 2), 0, 254), 255).astype(np.uint8)
 
 
+def q_thunder(cape, conv):
+    """The risk of thunder, 0-100: the air's instability (most-unstable CAPE, J/kg, full at 1500) times the showers
+    it already makes (convective precipitation, mm/h, full at 1). No showers or no instability: no thunder."""
+    a = np.clip((np.nan_to_num(cape) - 100) / 1400, 0, 1)
+    b = np.clip(np.nan_to_num(conv) / 1.0, 0, 1)
+    return np.round(np.sqrt(a * b) * 100).astype(np.uint8)
+
+
 def unix_h(t):
     return int(t.replace(tzinfo=dt.timezone.utc).timestamp() // 3600)
 
@@ -130,12 +139,14 @@ def world(out):
         rows = [json.loads(l) for l in get(base + '.index').decode().splitlines() if l.strip()]
         out = {}
         for r in rows:
-            if r.get('param') in ('tp', '2t', 'msl') and r.get('param') not in out:
+            if r.get('param') in ('tp', '2t', 'msl', 'cp', 'mucape') and r.get('param') not in out:
                 out[r['param']] = decode(get(base + '.grib2', (r['_offset'], r['_offset'] + r['_length'] - 1)))
         return out
 
-    prev = fields(0)['tp'][0]
-    rates, temps, press = [], [], []
+    f0 = fields(0)
+    prev = f0['tp'][0]
+    prev_cp = f0['cp'][0]
+    rates, temps, press, storms = [], [], [], []
     lat = lon = None
     for step in range(3, 145, 3):
         f = fields(step)
@@ -144,8 +155,11 @@ def world(out):
         prev = acc
         temps.append(t2 - 273.15)
         press.append(msl / 100)
+        cp = f['cp'][0]
+        storms.append(q_thunder(f['mucape'][0], np.clip(cp - prev_cp, 0, None) * 1000 / 3))
+        prev_cp = cp
     r, t, pr = np.stack(rates), np.stack(temps), np.stack(press)
-    n = write_tiles(os.path.join(out, 'pw'), 5, unix_h(run) + 3, 3, lat, lon, [q_rate(r), q_temp(t), q_pres(pr)])
+    n = write_tiles(os.path.join(out, 'pw'), 5, unix_h(run) + 3, 3, lat, lon, [q_rate(r), q_temp(t), q_pres(pr), np.stack(storms)])
     print('pw', run, n)
     return {'model': 'ECMWF IFS', 'run': run.isoformat(), 'tiles': n, 'shape': list(r.shape)}
 
