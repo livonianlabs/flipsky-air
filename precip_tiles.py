@@ -21,6 +21,7 @@ import datetime as dt
 import json
 import os
 import sys
+import time
 import urllib.request
 
 import numpy as np
@@ -33,10 +34,18 @@ ECMWF = 'https://data.ecmwf.int/forecasts'
 
 
 def get(url, rng=None):
-    h = dict(UA)
-    if rng:
-        h['Range'] = 'bytes=%d-%d' % rng
-    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=300).read()
+    """With retries and a short timeout: one reset connection or stalled range mustn't lose the world's layer."""
+    for n in range(6):
+        try:
+            h = dict(UA)
+            if rng:
+                h['Range'] = 'bytes=%d-%d' % rng
+            return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60).read()
+        except Exception as e:
+            if n == 5 or getattr(e, 'code', None) == 404:
+                raise
+            print('retry', url[-40:], rng, e, flush=True)
+            time.sleep(5 * (n + 1))
 
 
 def decode(msg):
