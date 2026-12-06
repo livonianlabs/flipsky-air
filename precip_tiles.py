@@ -2,7 +2,8 @@
 (rain or snow), cut into tiles the app downloads.
 
 usage: precip_tiles.py <out dir> [--only eu|world]
-  Europe: DWD's ICON-EU (opendata.dwd.de, 0.0625°, about 7 km), the newest run out, hourly for 72 hours
+  Europe: DWD's ICON-EU (opendata.dwd.de, about 7 km, on ICON's own grid since 2026-12, regridded here to 0.0625°),
+    the newest run out, hourly for 72 hours
     -> <out>/pe/<lat>_<lon>.bin.gz, 5° tiles.
   The world: ECMWF's open data IFS (data.ecmwf.int, 0.25°, CC BY 4.0), the newest 00 UTC run, every 3 hours for 6 days
     -> <out>/pw/<lat>_<lon>.bin.gz, 5° tiles.
@@ -16,7 +17,6 @@ A step holds what fell in the hours up to it (an hour for ICON-EU, three for IFS
 
 Sources: Deutscher Wetterdienst (DWD) open data; ECMWF open data, CC BY 4.0.
 """
-import bz2
 import datetime as dt
 import json
 import os
@@ -29,7 +29,7 @@ import numpy as np
 from sea_motion import write_tiles
 
 UA = {'User-Agent': 'FlipSky data job (github.com/livonianlabs)'}
-DWD = 'https://opendata.dwd.de/weather/nwp/icon-eu/grib'
+DWD = 'https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p'
 ECMWF = 'https://data.ecmwf.int/forecasts'
 
 
@@ -95,15 +95,20 @@ def unix_h(t):
 
 
 def europe(out):
-    """ICON-EU's newest run: accumulated precipitation and 2 m temperature, hourly to 72 h."""
+    """ICON-EU's newest run: accumulated precipitation and 2 m temperature, hourly to 72 h.
+    Since 2026-12-06 DWD publishes it only on ICON's triangular grid (v1/m/icon-eu/p/<VAR>/r/<run>/s/PT<h>H00M.grib2,
+    cell centres in CLAT/CLON): each cell of the old 0.0625° grid takes its nearest ICON cell."""
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, minute=0, second=0, microsecond=0)
+
+    def url(var, run, step):
+        return f'{DWD}/{var}/r/{run:%Y-%m-%dT%H}%3A00/s/PT{step:03d}H00M.grib2'
+
     run = None
     for back in range(3, 27, 3):
         t = now - dt.timedelta(hours=back)
         t = t.replace(hour=t.hour // 6 * 6)
-        name = f'{DWD}/{t:%H}/tot_prec/icon-eu_europe_regular-lat-lon_single-level_{t:%Y%m%d%H}_072_TOT_PREC.grib2.bz2'
         try:
-            urllib.request.urlopen(urllib.request.Request(name, headers=UA, method='HEAD'), timeout=60)
+            urllib.request.urlopen(urllib.request.Request(url('TOT_PREC', t, 72), headers=UA, method='HEAD'), timeout=60)
             run = t
             break
         except Exception:
@@ -111,18 +116,39 @@ def europe(out):
     if run is None:
         raise SystemExit('no ICON-EU run found')
 
-    def field(var, step):
-        url = f'{DWD}/{run:%H}/{var.lower()}/icon-eu_europe_regular-lat-lon_single-level_{run:%Y%m%d%H}_{step:03d}_{var}.grib2.bz2'
-        return decode(bz2.decompress(get(url)))
+    def values(var, step):
+        import eccodes
+        h = eccodes.codes_new_from_message(get(url(var, run, step)))
+        try:
+            v = eccodes.codes_get_values(h).astype(np.float32)
+            v[v == eccodes.codes_get(h, 'missingValue')] = np.nan
+        finally:
+            eccodes.codes_release(h)
+        return v
 
-    prev, lat, lon = field('TOT_PREC', 0)
+    from scipy.spatial import cKDTree
+    clat, clon = np.radians(values('CLAT', 0)), np.radians(values('CLON', 0))
+    xyz = lambda la, lo: np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], -1)
+    lat = (29.5 + 0.0625 * np.arange(657)).astype(np.float64)
+    lon = (-23.5 + 0.0625 * np.arange(1377)).astype(np.float64)
+    la, lo = np.meshgrid(np.radians(lat), np.radians(lon), indexing='ij')
+    dist, idx = cKDTree(xyz(clat, clon)).query(xyz(la, lo).reshape(-1, 3))
+    # Farther than about 8 km from any ICON-EU cell: outside its domain.
+    outside = (dist > 8 / 6371).reshape(la.shape)
+    idx = idx.reshape(la.shape)
+
+    def field(var, step):
+        g = values(var, step)[idx]
+        g[outside] = np.nan
+        return g
+
+    prev = field('TOT_PREC', 0)
     rates, temps = [], []
     for s in range(1, 73):
-        acc, lat, lon = field('TOT_PREC', s)
+        acc = field('TOT_PREC', s)
         rates.append(np.clip(acc - prev, 0, None))
         prev = acc
-        t2, _, _ = field('T_2M', s)
-        temps.append(t2 - 273.15)
+        temps.append(field('T_2M', s) - 273.15)
     r, t = np.stack(rates), np.stack(temps)
     n = write_tiles(os.path.join(out, 'pe'), 5, unix_h(run) + 1, 1, lat, lon, [q_rate(r), q_temp(t)])
     print('pe', run, n)

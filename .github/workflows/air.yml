@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install cdsapi netCDF4 numpy
+      - run: pip install cdsapi netCDF4 numpy scipy
       - run: python cams_tiles.py site
         env:
           ADS_KEY: ${{ secrets.ADS_KEY }}
