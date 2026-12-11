@@ -30,6 +30,9 @@ jobs:
       # How sure each day's forecast is (the ECMWF ensemble's spread), likewise on its own.
       - run: python ecmwf_spread.py site
         continue-on-error: true
+      # Whether the models agree (ECMWF, GFS, ICON-EU), for the same confidence: its own step too.
+      - run: python models_agree.py site
+        continue-on-error: true
       # Wind gusts worldwide (ECMWF open data), likewise on their own.
       - run: python ecmwf_gust.py site
         continue-on-error: true
