@@ -36,6 +36,9 @@ jobs:
       # Wind gusts worldwide (ECMWF open data), likewise on their own.
       - run: python ecmwf_gust.py site
         continue-on-error: true
+      # ECMWF's temperature over the Baltic states, mixed half and half with MET's in the app: likewise.
+      - run: python ecmwf_t2.py site
+        continue-on-error: true
       # The sea's temperature (Copernicus Marine): skipped until the account's secrets are set.
       - run: pip install copernicusmarine && python sea_tiles.py site
         env:
