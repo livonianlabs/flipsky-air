@@ -53,3 +53,12 @@ after `beaches.py`: about 37,000 outside the EU register. Beaches © OpenStreetM
 - `s/`, `sb/`, `sal/`, `sc/`: Generated using E.U. Copernicus Marine Service Information.
 - `rp/`, `gu/`: ECMWF open data, CC BY 4.0.
 - `st/`: NOAA GHCN-Daily, public domain.
+- `ski/`, `ski/areas.tsv`: the list of ski areas is a database derived from OpenSkiData and is made available under the
+  Open Database License (ODbL 1.0). Data from OpenSkiData / OpenSkiMap.org, © OpenStreetMap contributors (ODbL),
+  Skimap.org, Who's On First, © Mapterhorn. Snow and weather: Deutscher Wetterdienst (DWD), ICON open data.
+
+## Ski areas
+
+`ski_areas.py` (by hand, about once a year) picks the world's working downhill areas into `ski/areas.tsv`; `ski.py`
+(daily) gives each its snow and weather at the bottom and the top for a week, in 2° squares, from ICON at the points
+closest to the area's own height.
